@@ -1,39 +1,54 @@
 import { useState, useEffect } from 'react';
 import bgImage from './assets/background.png';
-import HomePage from './components/HomePage';
+import DesktopIcons from './components/DesktopIcons';
 import ConversionPage from './components/ConversionPage';
 import Taskbar from './components/Taskbar';
-import { checkHealth } from './services/api';
+import { checkHealth, type ConversionType } from './services/api';
 import './index.css';
 
-type Page = 'home' | 'word' | 'image';
-
-const WINDOW_TITLE: Record<Page, string> = {
-  home:  'Home',
-  word:  'PDF to DOCs',
-  image: 'PDF to Images',
-};
-
-const TASKBAR_LABEL: Record<Page, string> = {
-  home:  'Home',
+const WINDOW_TITLE: Record<ConversionType, string> = {
   word:  'PDF to DOCs',
   image: 'PDF to Images',
 };
 
 export default function App() {
-  const [page, setPage]                   = useState<Page>('home');
-  const [backendOnline, setBackendOnline] = useState(false);
+  const [activeWindow, setActiveWindow] = useState<ConversionType | null>(null);
+  const [serviceReady, setServiceReady] = useState(false);
+  const [hasCheckedOnce, setHasCheckedOnce] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function poll() {
       const ok = await checkHealth();
-      if (!cancelled) setBackendOnline(ok);
+      if (!cancelled) {
+        setServiceReady(ok);
+        setHasCheckedOnce(true);
+      }
     }
     poll();
     const id = setInterval(poll, 5000);
-    return () => { cancelled = true; clearInterval(id); };
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!activeWindow) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setActiveWindow(null);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeWindow]);
+
+  function openWindow(type: ConversionType) {
+    setActiveWindow(type);
+  }
+
+  function closeWindow() {
+    setActiveWindow(null);
+  }
 
   return (
     <div className="xp-root">
@@ -41,47 +56,53 @@ export default function App() {
         className="xp-desktop"
         style={{ backgroundImage: `url(${bgImage})` }}
       >
-        <div className="xp-window">
+        {/* ── Left-rail desktop shortcut icons ── */}
+        <DesktopIcons
+          activeWindow={activeWindow}
+          onOpenWindow={openWindow}
+        />
 
-          {/* ── Title bar — back arrow lives here on sub-pages ── */}
-          <div className="xp-titlebar">
-            {page !== 'home' && (
+        {/* ── Floating modal window (opens when an icon is launched) ── */}
+        {activeWindow && (
+          <div
+            className="xp-window"
+            role="dialog"
+            aria-modal="false"
+            aria-label={WINDOW_TITLE[activeWindow]}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Titlebar: window title on left, red XP × close button on right */}
+            <div className="xp-titlebar">
+              <span className="xp-title-text">{WINDOW_TITLE[activeWindow]}</span>
               <button
-                className="xp-titlebar-back"
-                onClick={() => setPage('home')}
-                aria-label="Back to Home"
-                title="Back to Home"
+                type="button"
+                className="xp-close-btn"
+                onClick={closeWindow}
+                aria-label="Close window"
+                title="Close"
               >
-                ←
+                ×
               </button>
-            )}
-            <span className="xp-title-text">{WINDOW_TITLE[page]}</span>
-            <div className="xp-status" role="status">
-              <span>{backendOnline ? 'ready' : 'offline'}</span>
-              <span
-                className={`xp-status-dot ${backendOnline ? 'online' : 'offline'}`}
-                aria-hidden="true"
+            </div>
+
+            {/* Modal content */}
+            <div className="xp-content">
+              <ConversionPage
+                key={activeWindow}
+                type={activeWindow}
+                serviceReady={serviceReady}
+                showStartingBanner={hasCheckedOnce && !serviceReady}
               />
             </div>
           </div>
-
-          {/* ── Page content ── */}
-          <div className="xp-content">
-            {page === 'home' && (
-              <HomePage
-                onSelectWord={() => setPage('word')}
-                onSelectImage={() => setPage('image')}
-              />
-            )}
-            {(page === 'word' || page === 'image') && (
-              <ConversionPage type={page} backendOnline={backendOnline} />
-            )}
-          </div>
-
-        </div>
+        )}
       </div>
 
-      <Taskbar activePage={TASKBAR_LABEL[page]} />
+      <Taskbar
+        activeWindowLabel={activeWindow ? WINDOW_TITLE[activeWindow] : null}
+        onOpenWindow={openWindow}
+        onCloseWindow={closeWindow}
+      />
     </div>
   );
 }

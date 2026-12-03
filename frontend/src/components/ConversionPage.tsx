@@ -1,11 +1,6 @@
 /**
- * ConversionPage.tsx — Upload + convert page.
- * Features:
- *  - Drag-and-drop / click-to-browse PDF upload
- *  - Animated upload progress bar when file is selected
- *  - Delete button always visible after file is loaded
- *  - Calls conversion API and triggers download on success
- *  - Convert button hidden once done (success banner handles download)
+ * ConversionPage.tsx — Upload + convert modal content.
+ * Matches the FigCraft Retro XP design with plain, everyday language.
  */
 
 import { useState, useRef, useEffect, DragEvent, ChangeEvent } from 'react';
@@ -19,17 +14,22 @@ import {
 
 interface ConversionPageProps {
   type: 'word' | 'image';
-  backendOnline: boolean;
+  serviceReady: boolean;
+  showStartingBanner: boolean;
 }
 
-type Status = 'idle' | 'uploading' | 'ready' | 'converting' | 'done' | 'error';
+type Status = 'idle' | 'uploading' | 'loaded' | 'converting' | 'done' | 'error';
 
 function formatSize(bytes: number) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function ConversionPage({ type, backendOnline }: ConversionPageProps) {
+export default function ConversionPage({
+  type,
+  serviceReady,
+  showStartingBanner,
+}: ConversionPageProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const rafRef   = useRef<number | null>(null);
 
@@ -42,9 +42,12 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
   const [resultBlob, setResultBlob] = useState<Blob | null>(null);
   const [outputName, setOutputName] = useState('');
 
-  // Animate upload progress bar when a new file is set
+  // Animate progress bar when a new file is selected
   useEffect(() => {
-    if (!file) { setUploadPct(0); return; }
+    if (!file) {
+      setUploadPct(0);
+      return;
+    }
 
     setUploadPct(0);
     setStatus('uploading');
@@ -59,18 +62,24 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
       if (pct < 100) {
         rafRef.current = requestAnimationFrame(tick);
       } else {
-        setStatus('ready');
+        setStatus('loaded');
       }
     }
 
     rafRef.current = requestAnimationFrame(tick);
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
   }, [file]);
 
   function handleFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
     const picked = list[0];
-    if (!picked.name.toLowerCase().endsWith('.pdf') && picked.type !== 'application/pdf') return;
+    if (!picked.name.toLowerCase().endsWith('.pdf') && picked.type !== 'application/pdf') {
+      setErrorMsg('Please choose a PDF file.');
+      setStatus('error');
+      return;
+    }
     setFile(picked);
     setResultBlob(null);
     setErrorMsg(null);
@@ -99,7 +108,7 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
   }
 
   async function handleConvert() {
-    if (!file || !backendOnline) return;
+    if (!file || !serviceReady) return;
     setStatus('converting');
     setErrorMsg(null);
     try {
@@ -111,8 +120,8 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
       setResultBlob(blob);
       setOutputName(name);
       setStatus('done');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Conversion failed.');
+    } catch {
+      setErrorMsg("We couldn't convert this file. Please try another PDF.");
       setStatus('error');
     }
   }
@@ -125,16 +134,33 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
   const isConverting = status === 'converting';
   const isDone       = status === 'done';
 
+  const fileSizeLine = file
+    ? isUploading
+      ? `${formatSize(file.size)} · Loading...`
+      : isDone
+        ? `${formatSize(file.size)} · Done`
+        : formatSize(file.size)
+    : '';
+
   return (
     <div className="conv-page-content">
 
-      {/* Image format selector — only for image type */}
+      {/* Gentle starting-up notice if conversion service is still warming up */}
+      {showStartingBanner && (
+        <div className="xp-offline-warn" role="status">
+          <span aria-hidden="true">⚠</span>
+          <span>Please wait a moment while the app gets started...</span>
+        </div>
+      )}
+
+      {/* Image format selector — only for PDF to Images */}
       {type === 'image' && (
         <div className="xp-format-row">
           <span className="xp-format-label">Format:</span>
           {(['png', 'jpeg', 'webp'] as ImageFormat[]).map((f) => (
             <button
               key={f}
+              type="button"
               id={`fmt-${f}`}
               className={`xp-format-btn ${imgFormat === f ? 'active' : ''}`}
               onClick={() => setImgFormat(f)}
@@ -156,7 +182,7 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
         role="button"
         tabIndex={0}
         aria-label="Drop PDF file here or click to browse"
-        onKeyDown={(e) => e.key === 'Enter' && openPicker()}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && openPicker()}
       >
         <input
           ref={inputRef}
@@ -166,19 +192,23 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
           onChange={onInputChange}
           aria-hidden="true"
         />
-        <p className="conv-drop-title">Drag and Drop Your Files</p>
-        <p className="conv-drop-sub">Max File Size: 100 MB</p>
+        <p className="conv-drop-title">
+          {dragging ? 'Release PDF to Upload' : 'Drag and Drop Your Files'}
+        </p>
+        <p className="conv-drop-sub">
+          {dragging ? 'Drop your PDF file here' : 'Max File Size: 100 MB'}
+        </p>
       </div>
 
-      {/* File item */}
+      {/* Selected file item */}
       {file && (
         <div className="conv-files-section">
           <p className="conv-files-label">Files:</p>
           <div className="conv-file-item">
             <div className="conv-file-thumb" aria-hidden="true" />
             <div className="conv-file-details">
-              <p className="conv-file-name">{file.name}</p>
-              <p className="conv-file-size">{formatSize(file.size)}</p>
+              <p className="conv-file-name" title={file.name}>{file.name}</p>
+              <p className={`conv-file-size${isDone ? ' done' : ''}`}>{fileSizeLine}</p>
               <div
                 className="conv-file-track"
                 role="progressbar"
@@ -194,12 +224,13 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
             </div>
             {!isConverting && (
               <button
+                type="button"
                 className="conv-file-delete"
                 onClick={clearFile}
                 aria-label="Remove file"
                 title="Remove file"
               >
-                🗑
+                ✕
               </button>
             )}
           </div>
@@ -208,7 +239,7 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
 
       {/* Error banner */}
       {status === 'error' && errorMsg && (
-        <div className="xp-error">
+        <div className="xp-error" role="alert">
           <span aria-hidden="true">⚠</span>
           <span>{errorMsg}</span>
         </div>
@@ -216,14 +247,16 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
 
       {/* Success banner */}
       {isDone && (
-        <div className="conv-success">
+        <div className="conv-success" role="status">
           <span>✓ Conversion complete!</span>
           <button
+            type="button"
             id="btn-download"
             className="xp-btn xp-btn-primary"
             onClick={handleDownload}
+            title={`Download ${outputName}`}
           >
-            Download {outputName}
+            Download File
           </button>
         </div>
       )}
@@ -231,10 +264,11 @@ export default function ConversionPage({ type, backendOnline }: ConversionPagePr
       {/* Convert button — hidden once done */}
       {!isDone && (
         <button
+          type="button"
           id="btn-convert"
           className="conv-convert-btn"
           onClick={handleConvert}
-          disabled={!file || isUploading || isConverting || !backendOnline}
+          disabled={!file || isUploading || isConverting || !serviceReady}
         >
           {isConverting ? 'Converting...' : 'Convert File'}
         </button>
